@@ -406,6 +406,10 @@ function load(){
   ensureRows();
 }
 const save=()=>store.set('ciState',S);
+const LOADED_DAY=todayISO();
+const dayCheck=()=>{if(todayISO()!==LOADED_DAY){save();location.reload();}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)dayCheck();});
+window.addEventListener('focus',dayCheck);
 const isAbs=n=>ABSENT.includes(S.rows[n].status);
 const cmt=n=>(S.rows[n].cmt||'').trim();
 const sum=n=>KPIS.reduce((a,k)=>a+(+S.rows[n].c[k.id]||0),0);
@@ -1095,7 +1099,11 @@ document.addEventListener('keydown',e=>{const t=e.target;if(t&&t.tagName==='INPU
 (function(){
   const GK=[['onb','ONB'],['off','OFF'],['vbac','VBAC']];
   const prevWorkday=iso=>{const d=new Date(iso+'T12:00:00');do{d.setDate(d.getDate()-1);}while(d.getDay()===0||d.getDay()===6);return d;};
-  const dLabel=()=>{const d=prevWorkday(S.date);return d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit'});};
+  const isoOf=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const gDay=()=>{const o=G().day;return o?new Date(o+'T12:00:00'):prevWorkday(S.date);};
+  const dLabel=()=>gDay().toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit'});
+  // „gestern“ nur, wenn es wirklich der letzte Werktag vor dem Check-In-Datum ist
+  const gTitle=()=>isoOf(gDay())===isoOf(prevWorkday(S.date))?'Zielerreichung gestern':'Zielerreichung';
   const G=()=>{S.goal=S.goal||{show:true};return S.goal;};
   const num=v=>v===undefined||v===''||v===null?null:+v;
   function calc(){
@@ -1109,7 +1117,7 @@ document.addEventListener('keydown',e=>{const t=e.target;if(t&&t.tagName==='INPU
 
   // UI
   const card=document.createElement('div');card.className='card';card.id='goalCard';
-  card.innerHTML=`<div class="goal-head"><div><h2><span class="ico" style="--c:#dff5e8">🎯</span>Zielerreichung gestern <span class="g-sub" id="gDate" style="font-weight:400"></span></h2>
+  card.innerHTML=`<div class="goal-head"><div><h2><span class="ico" style="--c:#dff5e8">🎯</span><span id="gTitle">Zielerreichung gestern</span> <input type="date" id="gDay" title="Datum der Zielerreichung (Standard: letzter Werktag)" style="font:inherit;font-size:13px;font-weight:400;border:1px solid var(--line);border-radius:10px;padding:4px 8px;margin-left:6px;background:#fff"></h2>
     <p class="sub">Soll &amp; Ist vom Vortag aus Power BI eintragen – die Prozente rechnet das Tool selbst aus.</p></div>
     <label class="goal-tog"><input type="checkbox" id="gShow"> In Teams-Nachricht anzeigen</label></div>
     <div class="goal">
@@ -1121,10 +1129,11 @@ document.addEventListener('keydown',e=>{const t=e.target;if(t&&t.tagName==='INPU
   const g0=G();$('gShow').checked=g0.show!==false;
   card.querySelectorAll('[data-g]').forEach(inp=>{inp.value=g0[inp.dataset.g]??'';inp.addEventListener('input',()=>{G()[inp.dataset.g]=inp.value;update();});});
   $('gShow').onchange=()=>{G().show=$('gShow').checked;update();};
+  $('gDay').onchange=()=>{const v=$('gDay').value;G().day=v&&v!==isoOf(prevWorkday(S.date))?v:'';update();};
   function paint(el,p){el.style.setProperty('--p',p===null?0:Math.min(p,100)/100);el.style.setProperty('--col',p===null?'#e3e3e8':col(p));
     const t=el.querySelector('.g-pct');t.textContent=p===null?'–':p+' %';t.style.color=p===null?'var(--muted)':'var(--text)';}
   function refresh(){
-    const c=calc();$('gDate').textContent='· '+dLabel();
+    const c=calc();$('gTitle').textContent=gTitle();if(document.activeElement!==$('gDay'))$('gDay').value=isoOf(gDay());
     c.parts.forEach(x=>paint($('g_'+x.k),x.p));
     paint($('gTotG'),c.tot?c.tot.p:null);
     $('gTotSub').textContent=c.tot?`${c.tot.i} Ist / ${c.tot.s} Soll`:'Ist / Soll';
@@ -1135,7 +1144,7 @@ document.addEventListener('keydown',e=>{const t=e.target;if(t&&t.tagName==='INPU
   window.goalCard=function(){
     const c=active();if(!c)return [];
     const clr=p=>p>=100?'Good':p>=90?'Warning':'Attention';
-    const items=[{type:'TextBlock',text:`🎯 Zielerreichung gestern (${dLabel()})`,weight:'Bolder',spacing:'Large'},
+    const items=[{type:'TextBlock',text:`🎯 ${gTitle()} (${dLabel()})`,weight:'Bolder',spacing:'Large'},
       {type:'ColumnSet',spacing:'Small',columns:[
         {type:'Column',width:'210px',verticalContentAlignment:'Center',items:[{type:'TextBlock',text:'**Gesamt**',size:'Medium'}]},
         {type:'Column',width:'auto',verticalContentAlignment:'Center',items:[{type:'TextBlock',text:`${c.tot.p} %`,size:'ExtraLarge',weight:'Bolder',color:clr(c.tot.p)}]},
@@ -1148,13 +1157,13 @@ document.addEventListener('keydown',e=>{const t=e.target;if(t&&t.tagName==='INPU
   const oH=teamsHtml,oT=teamsText;
   teamsHtml=function(){
     const h=oH(),c=active();if(!c)return h;
-    const blk=`<p>&nbsp;</p><p><b>🎯 Zielerreichung gestern (${esc(dLabel())})</b></p><p><b>Gesamt: ${c.tot.p} %</b> ${ico(c.tot.p)} – ${esc(msg(c.tot.p))}</p><ul>`+
+    const blk=`<p>&nbsp;</p><p><b>🎯 ${gTitle()} (${esc(dLabel())})</b></p><p><b>Gesamt: ${c.tot.p} %</b> ${ico(c.tot.p)} – ${esc(msg(c.tot.p))}</p><ul>`+
       c.parts.filter(x=>x.p!==null).map(x=>`<li>${x.l}: <b>${x.p} %</b> ${ico(x.p)} <i>(${x.i} Ist / ${x.s} Soll)</i></li>`).join('')+'</ul>';
     const i=h.indexOf('</p>');return i<0?h+blk:h.slice(0,i+4)+blk+h.slice(i+4);
   };
   teamsText=function(){
     const t=oT(),c=active();if(!c)return t;
-    const blk=`\n🎯 Zielerreichung gestern (${dLabel()})\nGesamt: ${c.tot.p} % ${ico(c.tot.p)} – ${msg(c.tot.p)}\n`+
+    const blk=`\n🎯 ${gTitle()} (${dLabel()})\nGesamt: ${c.tot.p} % ${ico(c.tot.p)} – ${msg(c.tot.p)}\n`+
       c.parts.filter(x=>x.p!==null).map(x=>`• ${x.l}: ${x.p} % ${ico(x.p)} (${x.i} Ist / ${x.s} Soll)`).join('\n');
     const L=t.split('\n');return [L[0],L[1],blk,...L.slice(2)].join('\n');
   };
@@ -1494,6 +1503,9 @@ body.tab-zw .actionbar{justify-content:flex-end}
 .ac .ct{border-radius:4px;padding:10px 14px}
 .ac .ct.emphasis{background:#f5f5f5}.ac .ct.accent{background:#e8ebfa}.ac .ct.warning{background:#fbf6d9}
 .ac .sep{border-top:1px solid #e1e1e1;padding-top:6px}
+.ac .ed{border-radius:4px;cursor:text;outline:1px dashed transparent;outline-offset:1px}
+.ac .ed:hover{outline-color:#b9b9c6;background:#fafaff}
+.ac .ed:focus{outline:2px solid #5b5fc7;background:#fff}
 </style>
 <script>
 /* ===== Vorschau-Fenster vor dem Posten (Texte nur für diese Nachricht) ===== */
@@ -1509,7 +1521,8 @@ body.tab-zw .actionbar{justify-content:flex-end}
       st.push(`font-size:${SZ[x.size||'Default']}px`);if(x.weight==='Bolder')st.push('font-weight:700');
       if(x.color&&CL[x.color])st.push('color:'+CL[x.color]);else if(x.isSubtle)st.push('color:#616161');
       if(x.horizontalAlignment==='Right')st.push('text-align:right');
-      return `<div class="tb${x.wrap?'':' nw'}${cls}" style="${st.join(';')}">${(x.text||'').trim()?md(x.text):'&nbsp;'}</div>`;
+      const ed=x.__id!==undefined&&!/<at>/.test(x.text||'')&&!x.__close;
+      return `<div class="tb${x.wrap?'':' nw'}${cls}${ed?' ed':''}"${ed?` contenteditable="true" spellcheck="false" data-id="${x.__id}"`:''} style="${st.join(';')}">${(x.text||'').trim()?md(x.text):'&nbsp;'}</div>`;
     }
     if(x.type==='ColumnSet'){
       h=(x.columns||[]).map(c=>{const w=c.width==='auto'?'flex:0 0 auto':c.width==='stretch'||!c.width?'flex:1 1 0':/px$/.test(c.width)?`flex:0 0 ${c.width}`:`flex:${c.width} 1 0`;
@@ -1544,7 +1557,7 @@ body.tab-zw .actionbar{justify-content:flex-end}
         <label>Schlusssatz <small>frei änderbar – leer lassen zum Weglassen</small><textarea id="pvClose" rows="3"></textarea></label>
         <div class="pv-info" id="pvInfo"></div>
         <div class="pv-warn" id="pvWarn" hidden></div>
-        <div class="pv-info">Zahlen, Namen &amp; KPIs bitte auf der Seite ändern. Die Texte hier gelten nur für diese eine Nachricht.</div>
+        <div class="pv-info">✏️ <b>Tipp:</b> Texte und Zahlen rechts in der Vorschau einfach anklicken und direkt ändern (z. B. ein Datum). Nur Namen mit @-Markierung sind gesperrt. Alle Änderungen gelten nur für diese eine Nachricht.</div>
       </div>
       <div class="pv-prev"><div class="lbl">So erscheint die Nachricht in Teams</div><div id="pvCard"></div></div>
     </div>
@@ -1554,23 +1567,38 @@ body.tab-zw .actionbar{justify-content:flex-end}
 
   window.ciPreview=function(base,kind){
     return new Promise(res=>{
+      // Textblöcke durchnummerieren, damit Änderungen direkt in der Vorschau zugeordnet werden können
+      base=JSON.parse(JSON.stringify(base));let nid=0;
+      const tag=x=>{if(!x||typeof x!=='object')return;if(x.type==='TextBlock')x.__id=nid++;(x.items||[]).forEach(tag);(x.columns||[]).forEach(tag);};
+      base.attachments[0].content.body.forEach(tag);
       const b=base.attachments[0].content.body,last=b[b.length-1];
+      if(last&&last.type==='TextBlock')last.__close=true;
+      const edits={};
+      const walk=(x,f)=>{if(!x||typeof x!=='object')return;f(x);(x.items||[]).forEach(i=>walk(i,f));(x.columns||[]).forEach(i=>walk(i,f));};
+      const withEdits=card=>{card.attachments[0].content.body.forEach(x=>walk(x,y=>{if(y.__id!==undefined&&edits[y.__id]!==undefined)y.text=edits[y.__id];}));return card;};
+      const clean=card=>{const c=JSON.parse(JSON.stringify(card));c.attachments[0].content.body.forEach(x=>walk(x,y=>{delete y.__id;delete y.__close;}));return c;};
+      const fromHtml=h=>{const t=document.createElement('textarea');
+        t.innerHTML=h.replace(/<span class="men">(.*?)<\/span>/g,'<at>$1</at>').replace(/<(b|strong)>(.*?)<\/\1>/g,'**$2**').replace(/<(i|em)>(.*?)<\/\1>/g,'_$2_').replace(/<br\s*\/?>|<\/div>|<\/p>/g,'\n').replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ');
+        return t.value.replace(/\n+$/,'').trim();};
       $('pvT').textContent=`Vorschau · ${kind}`;$('pvIntro').value='';$('pvHint').value='';
       $('pvClose').value=last&&last.type==='TextBlock'?last.text.replace(/\*\*/g,''):'';
       // Fettung im Standard-Schlusssatz erhalten
       const origClose=last&&last.type==='TextBlock'?last.text:'';
       const fields=()=>({intro:$('pvIntro').value,hint:$('pvHint').value,close:$('pvClose').value===origClose.replace(/\*\*/g,'')?origClose:$('pvClose').value});
       let cur=base;
-      const paint=()=>{cur=apply(base,fields());const c=cur.attachments[0].content;$('pvCard').innerHTML=render(c);
+      const stats=()=>{const c=cur.attachments[0].content;
         const m=c.msteams.entities.length,kb=new Blob([JSON.stringify(c)]).size/1024;
         $('pvInfo').textContent=m?`${m} ${m===1?'Person wird':'Personen werden'} markiert.`:'Niemand wird markiert.';
         const big=kb>26;$('pvWarn').hidden=!big;$('pvWarn').textContent=big?`Nachricht zu groß für Teams (${Math.round(kb)} KB, max. ca. 28 KB) – bitte Texte kürzen oder „Teams kopieren“ nutzen.`:'';$('pvGo').disabled=big;};
+      const paint=()=>{cur=withEdits(apply(base,fields()));$('pvCard').innerHTML=render(cur.attachments[0].content);stats();};
+      $('pvCard').oninput=e=>{const t=e.target.closest('[data-id]');if(!t)return;edits[t.dataset.id]=fromHtml(t.innerHTML);cur=withEdits(apply(base,fields()));stats();};
+      $('pvCard').onkeydown=e=>{if(e.key==='Enter'&&e.target.closest('.tb.nw')){e.preventDefault();}};
       ['pvIntro','pvHint','pvClose'].forEach(id=>$(id).oninput=paint);
       const close=v=>{ov.classList.remove('on');document.removeEventListener('keydown',esc_);res(v);};
       const esc_=e=>{if(e.key==='Escape')close(null);};
       $('pvX').onclick=$('pvCancel').onclick=()=>close(null);
       ov.onclick=e=>{if(e.target===ov)close(null);};
-      $('pvGo').onclick=()=>close(cur);
+      $('pvGo').onclick=()=>close(clean(cur));
       document.addEventListener('keydown',esc_);
       paint();ov.classList.add('on');setTimeout(()=>$('pvIntro').focus(),50);
     });
